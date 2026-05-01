@@ -92,8 +92,7 @@ async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
     body: JSON.stringify({
       model: KIMI_MODEL,
       messages,
-      // Kimi K2.6 只允许 temperature=0.6，不可修改
-      temperature: 0.6,
+      // 不传 temperature，使用 Kimi API 默认值（K2.6 对 temperature 有严格限制，传参会报错）
     }),
   });
 
