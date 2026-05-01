@@ -238,8 +238,8 @@ export default function HomePage() {
     if (!confirm(`确定要删除选中的 ${selectedIds.size} 个报告吗？此操作不可恢复。`)) return;
     setDeleting(true);
     try {
-      const res = await fetch("/api/reports", {
-        method: "DELETE",
+      const res = await fetch("/api/reports/batch-delete", {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: Array.from(selectedIds) }),
       });
