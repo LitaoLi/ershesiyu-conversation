@@ -11,9 +11,13 @@ const storage = new S3Storage({
   region: "cn-beijing",
 });
 
+// 最大允许发送给 LLM 的字符数（约 8 万字符 ≈ 2~3 万中文 token，为 system prompt 和输出预留空间）
+const MAX_EXCEL_TEXT_LENGTH = 80000;
+
 function excelToText(buffer: Buffer, fileName: string): string {
   const workbook = XLSX.read(buffer, { type: "buffer" });
   const parts: string[] = [];
+  let totalLength = 0;
 
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
@@ -23,16 +27,32 @@ function excelToText(buffer: Buffer, fileName: string): string {
 
     if (jsonData.length === 0) continue;
 
-    parts.push(`--- 工作表: ${sheetName} ---`);
+    const sheetHeader = `--- 工作表: ${sheetName} ---`;
     const headers = Object.keys(jsonData[0]);
-    parts.push(`列名: ${headers.join(", ")}`);
+    const headerLine = `列名: ${headers.join(", ")}`;
 
-    for (const row of jsonData) {
+    parts.push(sheetHeader);
+    parts.push(headerLine);
+    totalLength += sheetHeader.length + headerLine.length + 2;
+
+    for (let i = 0; i < jsonData.length; i++) {
       const rowStr = headers
-        .map((h) => `${h}: ${row[h] ?? ""}`)
+        .map((h) => `${h}: ${jsonData[i][h] ?? ""}`)
         .join(" | ");
+
+      if (totalLength + rowStr.length + 1 > MAX_EXCEL_TEXT_LENGTH) {
+        const remaining = jsonData.length - i;
+        parts.push(
+          `\n[数据已截断] 共 ${jsonData.length} 行，已展示前 ${i} 行，剩余 ${remaining} 行未展示。请在分析时注意数据不完整的情况。`
+        );
+        break;
+      }
+
       parts.push(rowStr);
+      totalLength += rowStr.length + 1;
     }
+
+    if (totalLength >= MAX_EXCEL_TEXT_LENGTH) break;
   }
 
   return parts.join("\n");
@@ -115,7 +135,8 @@ export async function POST(request: NextRequest) {
 5. 数据引用要准确，分析要有洞察力
 6. 报告必须是纯HTML，不要包含<!DOCTYPE>、<html>、<head>、<body>等外层标签，只需要从<div>开始的内容`;
 
-      const userMessage = `以下是从Excel文件"${file.name}"中提取的聊天记录数据：
+      const truncated = excelText.includes("[数据已截断]");
+      const userMessage = `以下是从Excel文件"${file.name}"中提取的聊天记录数据${truncated ? "（因数据量过大已截断，请基于已有数据进行分析并在报告中注明数据截断情况）" : ""}：
 
 ${excelText}
 
