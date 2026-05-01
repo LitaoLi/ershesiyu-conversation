@@ -3,6 +3,11 @@ import { getSupabaseClient } from "@/storage/database/supabase-client";
 import { S3Storage, LLMClient, Config, HeaderUtils } from "coze-coding-dev-sdk";
 import * as XLSX from "xlsx";
 
+// Kimi API 配置（仅后端使用，不暴露给前端）
+const KIMI_API_KEY = process.env.KIMI_API_KEY || "sk-46MHWgW5ZmkOTpkQ8oI2BSqOUhJk759EwVLzz2AP4jPqkAiP";
+const KIMI_API_URL = "https://api.moonshot.cn/v1/chat/completions";
+const KIMI_MODEL = "kimi-k2-5-260127";
+
 const storage = new S3Storage({
   endpointUrl: process.env.COZE_BUCKET_ENDPOINT_URL,
   accessKey: "",
@@ -69,6 +74,68 @@ function generateReportName(excelName: string): string {
   return `${datePrefix}_${baseName}`;
 }
 
+interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+/**
+ * 调用 Kimi API 生成回复（后端代理，避免前端跨域和密钥暴露）
+ */
+async function callKimiAPI(messages: ChatMessage[], temperature: number): Promise<string> {
+  const response = await fetch(KIMI_API_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${KIMI_API_KEY}`,
+    },
+    body: JSON.stringify({
+      model: KIMI_MODEL,
+      messages,
+      temperature,
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Kimi API 调用失败 (${response.status}): ${errorText}`);
+  }
+
+  const data = await response.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content) {
+    throw new Error("Kimi API 返回内容为空");
+  }
+  return content;
+}
+
+/**
+ * 根据模型选择调用对应的 LLM 服务
+ */
+async function callLLM(
+  model: string,
+  messages: ChatMessage[],
+  temperature: number,
+  requestHeaders: Headers
+): Promise<string> {
+  // Kimi 模型使用独立 API
+  if (model === KIMI_MODEL) {
+    return callKimiAPI(messages, temperature);
+  }
+
+  // 其他模型使用 coze-coding-dev-sdk
+  const customHeaders = HeaderUtils.extractForwardHeaders(requestHeaders);
+  const config = new Config();
+  const llmClient = new LLMClient(config, customHeaders);
+
+  const response = await llmClient.invoke(messages, {
+    model,
+    temperature,
+  });
+
+  return response.content;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
@@ -122,10 +189,6 @@ export async function POST(request: NextRequest) {
 
     try {
       // Call LLM to generate analysis report
-      const customHeaders = HeaderUtils.extractForwardHeaders(request.headers);
-      const config = new Config();
-      const llmClient = new LLMClient(config, customHeaders);
-
       const systemPrompt = `你是一位专业的二奢(二手奢侈品)行业C2P私域顾问聊天记录分析专家。你需要根据用户提供的聊天记录数据和用户的分析要求，生成一份专业的HTML格式分析报告。
 
 要求：
@@ -148,17 +211,12 @@ ${prompt}
 
 请根据以上聊天记录数据和分析要求，生成一份详细的HTML格式分析报告。`;
 
-      const messages = [
-        { role: "system" as const, content: systemPrompt },
-        { role: "user" as const, content: userMessage },
+      const messages: ChatMessage[] = [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userMessage },
       ];
 
-      const response = await llmClient.invoke(messages, {
-        model,
-        temperature: 0.3,
-      });
-
-      const reportHtml = response.content;
+      const reportHtml = await callLLM(model, messages, 0.3, request.headers);
 
       // Upload report HTML to S3
       const reportKey = await storage.uploadFile({
