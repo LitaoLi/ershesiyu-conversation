@@ -82,7 +82,7 @@ interface ChatMessage {
 /**
  * 调用 Kimi API 生成回复（后端代理，避免前端跨域和密钥暴露）
  */
-async function callKimiAPI(messages: ChatMessage[], temperature: number): Promise<string> {
+async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
   const response = await fetch(KIMI_API_URL, {
     method: "POST",
     headers: {
@@ -92,7 +92,7 @@ async function callKimiAPI(messages: ChatMessage[], temperature: number): Promis
     body: JSON.stringify({
       model: KIMI_MODEL,
       messages,
-      // Kimi K2.6 只允许 temperature=0.6
+      // Kimi K2.6 只允许 temperature=0.6，不可修改
       temperature: 0.6,
     }),
   });
@@ -119,9 +119,9 @@ async function callLLM(
   temperature: number,
   requestHeaders: Headers
 ): Promise<string> {
-  // Kimi 模型使用独立 API
+  // Kimi 模型使用独立 API（temperature 内部固定为 0.6）
   if (model === KIMI_MODEL) {
-    return callKimiAPI(messages, temperature);
+    return callKimiAPI(messages);
   }
 
   // 其他模型使用 coze-coding-dev-sdk
