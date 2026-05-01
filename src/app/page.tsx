@@ -9,6 +9,7 @@ import {
   X,
   Search,
   AlertTriangle,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,6 +25,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import Link from "next/link";
+import { Checkbox } from "@/components/ui/checkbox";
 
 interface ReportItem {
   id: string;
@@ -59,6 +61,8 @@ export default function HomePage() {
   const [nameFilter, setNameFilter] = useState("");
   const [showProgress, setShowProgress] = useState(false);
   const [errors, setErrors] = useState<ErrorEntry[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const errorListRef = useRef<HTMLDivElement>(null);
 
@@ -96,6 +100,7 @@ export default function HomePage() {
       if (res.ok) {
         if (data.reports) {
           setReports(data.reports);
+          setSelectedIds(new Set());
         }
       } else {
         addError("查询报告列表", data.error || `请求失败 (HTTP ${res.status})`);
@@ -160,6 +165,72 @@ export default function HomePage() {
 
   const removeFile = (index: number) => {
     setFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.size === reports.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(reports.map((r) => r.id)));
+    }
+  };
+
+  const handleDeleteSingle = async (id: string, name: string) => {
+    if (!confirm(`确定要删除报告「${name}」吗？此操作不可恢复。`)) return;
+    try {
+      const res = await fetch(`/api/reports/${id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+        fetchReports();
+      } else {
+        addError(`删除报告 - ${name}`, data.error || `删除失败 (HTTP ${res.status})`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "网络请求失败";
+      addError(`删除报告 - ${name}`, msg);
+    }
+  };
+
+  const handleDeleteBatch = async () => {
+    if (selectedIds.size === 0) return;
+    if (!confirm(`确定要删除选中的 ${selectedIds.size} 个报告吗？此操作不可恢复。`)) return;
+    setDeleting(true);
+    try {
+      const res = await fetch("/api/reports", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: Array.from(selectedIds) }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setSelectedIds(new Set());
+        fetchReports();
+      } else {
+        addError("批量删除报告", data.error || `删除失败 (HTTP ${res.status})`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "网络请求失败";
+      addError("批量删除报告", msg);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleGenerate = async () => {
@@ -468,6 +539,40 @@ export default function HomePage() {
               </div>
             </div>
 
+            {/* Batch Actions Bar */}
+            {reports.length > 0 && (
+              <div className="flex items-center gap-3 mb-3">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    checked={selectedIds.size === reports.length && reports.length > 0}
+                    onCheckedChange={toggleSelectAll}
+                    className="data-[state=checked]:bg-indigo-500 data-[state=checked]:border-indigo-500"
+                  />
+                  <span className="text-xs text-slate-500">
+                    {selectedIds.size > 0
+                      ? `已选 ${selectedIds.size} 项`
+                      : "全选"}
+                  </span>
+                </div>
+                {selectedIds.size > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 px-3 text-xs text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700"
+                    onClick={handleDeleteBatch}
+                    disabled={deleting}
+                  >
+                    {deleting ? (
+                      <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5 mr-1" />
+                    )}
+                    批量删除 ({selectedIds.size})
+                  </Button>
+                )}
+              </div>
+            )}
+
             {loadingReports ? (
               <div className="text-center py-10 text-slate-400">
                 <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />
@@ -482,23 +587,35 @@ export default function HomePage() {
             ) : (
               <div>
                 {/* Table Header */}
-                <div className="grid grid-cols-[1fr_160px_100px_80px] gap-3 px-3 py-2 text-xs font-semibold text-slate-500 bg-slate-50 rounded-t-lg border border-slate-200 border-b-0">
+                <div className="grid grid-cols-[40px_1fr_160px_100px_80px_40px] gap-2 px-3 py-2 text-xs font-semibold text-slate-500 bg-slate-50 rounded-t-lg border border-slate-200 border-b-0 items-center">
+                  <span></span>
                   <span>报告名称</span>
                   <span>生成日期</span>
                   <span className="text-center">源文件</span>
                   <span className="text-center">状态</span>
+                  <span></span>
                 </div>
                 {/* Table Body */}
                 <div className="border border-slate-200 rounded-b-lg divide-y divide-slate-100">
                   {reports.map((report) => (
-                    <Link
+                    <div
                       key={report.id}
-                      href={`/report/${report.id}`}
-                      className="grid grid-cols-[1fr_160px_100px_80px] gap-3 px-3 py-3 hover:bg-slate-50 transition-colors group items-center"
+                      className={`grid grid-cols-[40px_1fr_160px_100px_80px_40px] gap-2 px-3 py-3 hover:bg-slate-50 transition-colors group items-center ${
+                        selectedIds.has(report.id) ? "bg-indigo-50/50" : ""
+                      }`}
                     >
-                      <span className="text-sm font-medium text-slate-800 truncate group-hover:text-indigo-600 transition-colors">
+                      <Checkbox
+                        checked={selectedIds.has(report.id)}
+                        onCheckedChange={() => toggleSelect(report.id)}
+                        className="data-[state=checked]:bg-indigo-500 data-[state=checked]:border-indigo-500"
+                        onClick={(e) => e.stopPropagation()}
+                      />
+                      <Link
+                        href={`/report/${report.id}`}
+                        className="text-sm font-medium text-slate-800 truncate group-hover:text-indigo-600 transition-colors"
+                      >
                         {report.name}
-                      </span>
+                      </Link>
                       <span className="text-xs text-slate-500">
                         {formatDate(report.created_at)}
                       </span>
@@ -523,7 +640,14 @@ export default function HomePage() {
                             : "失败"}
                         </Badge>
                       </div>
-                    </Link>
+                      <button
+                        onClick={() => handleDeleteSingle(report.id, report.name)}
+                        className="opacity-0 group-hover:opacity-100 transition-opacity text-slate-400 hover:text-red-500 justify-self-center"
+                        title="删除报告"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   ))}
                 </div>
               </div>
