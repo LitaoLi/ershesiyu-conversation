@@ -62,6 +62,7 @@ interface ErrorEntry {
   time: string;
   source: string;
   message: string;
+  expanded?: boolean;
 }
 
 let errorIdCounter = 0;
@@ -482,35 +483,60 @@ export default function HomePage() {
                   ref={errorListRef}
                   className="max-h-48 overflow-y-auto divide-y divide-red-100"
                 >
-                  {errors.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="px-4 py-2.5 flex items-start gap-3 text-sm"
-                    >
-                      <AlertTriangle className="w-3.5 h-3.5 text-red-400 mt-0.5 shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-0.5">
-                          <span className="text-xs font-medium text-red-600 bg-red-100 px-1.5 py-0.5 rounded">
-                            {entry.source}
-                          </span>
-                          <span className="text-xs text-red-400">
-                            {entry.time}
-                          </span>
-                        </div>
-                        <p className="text-red-700 text-xs leading-relaxed break-all">
-                          {entry.message}
-                        </p>
-                      </div>
-                      <button
-                        onClick={() =>
-                          setErrors((prev) => prev.filter((e) => e.id !== entry.id))
-                        }
-                        className="text-red-300 hover:text-red-500 shrink-0 mt-0.5"
+                  {errors.map((entry) => {
+                    const isLong = entry.message.length > 120;
+                    const displayMsg =
+                      isLong && !entry.expanded
+                        ? entry.message.slice(0, 120) + "..."
+                        : entry.message;
+                    return (
+                      <div
+                        key={entry.id}
+                        className="px-4 py-2.5 flex items-start gap-3 text-sm"
                       >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                        <AlertTriangle className="w-3.5 h-3.5 text-red-400 mt-0.5 shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-0.5">
+                            <span className="text-xs font-medium text-red-600 bg-red-100 px-1.5 py-0.5 rounded">
+                              {entry.source}
+                            </span>
+                            <span className="text-xs text-red-400">
+                              {entry.time}
+                            </span>
+                          </div>
+                          <p className="text-red-700 text-xs leading-relaxed break-all whitespace-pre-wrap">
+                            {displayMsg}
+                          </p>
+                          {isLong && (
+                            <button
+                              onClick={() =>
+                                setErrors((prev) =>
+                                  prev.map((e) =>
+                                    e.id === entry.id
+                                      ? { ...e, expanded: !e.expanded }
+                                      : e
+                                  )
+                                )
+                              }
+                              className="text-xs text-red-500 hover:text-red-700 underline mt-0.5"
+                            >
+                              {entry.expanded ? "收起" : "展开全部"}
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          onClick={() =>
+                            setErrors((prev) =>
+                              prev.filter((e) => e.id !== entry.id)
+                            )
+                          }
+                          className="text-red-300 hover:text-red-500 shrink-0 mt-0.5"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

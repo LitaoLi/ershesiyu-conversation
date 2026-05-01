@@ -97,8 +97,20 @@ async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
   });
 
   if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Kimi API 调用失败 (${response.status}): ${errorText}`);
+    let errorDetail = "";
+    try {
+      const errorData = await response.json();
+      // 尝试从 Kimi/OpenAI 格式的错误响应中提取可读信息
+      const errorMsg =
+        errorData?.error?.message ||
+        errorData?.message ||
+        errorData?.error?.type ||
+        JSON.stringify(errorData);
+      errorDetail = `${response.status}: ${errorMsg}`;
+    } catch {
+      errorDetail = `${response.status}: ${await response.text()}`;
+    }
+    throw new Error(errorDetail);
   }
 
   const data = await response.json();
