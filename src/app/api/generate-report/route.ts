@@ -6,7 +6,7 @@ import * as XLSX from "xlsx";
 // Kimi API 配置（仅后端使用，不暴露给前端）
 const KIMI_API_KEY = process.env.KIMI_API_KEY || "sk-46MHWgW5ZmkOTpkQ8oI2BSqOUhJk759EwVLzz2AP4jPqkAiP";
 const KIMI_API_URL = "https://api.moonshot.cn/v1/chat/completions";
-const KIMI_MODEL = "kimi-k2-5-260127";
+const KIMI_MODEL = "kimi-k2.6";
 
 const storage = new S3Storage({
   endpointUrl: process.env.COZE_BUCKET_ENDPOINT_URL,
@@ -92,7 +92,8 @@ async function callKimiAPI(messages: ChatMessage[], temperature: number): Promis
     body: JSON.stringify({
       model: KIMI_MODEL,
       messages,
-      temperature,
+      // Kimi K2.6 只支持 temperature=1
+      temperature: 1,
     }),
   });
 
