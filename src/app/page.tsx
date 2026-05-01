@@ -5,9 +5,6 @@ import {
   Upload,
   FileSpreadsheet,
   Sparkles,
-  Trash2,
-  Calendar,
-  ChevronRight,
   Loader2,
   X,
   Search,
@@ -59,6 +56,7 @@ export default function HomePage() {
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [loadingReports, setLoadingReports] = useState(true);
   const [dateFilter, setDateFilter] = useState("");
+  const [nameFilter, setNameFilter] = useState("");
   const [showProgress, setShowProgress] = useState(false);
   const [errors, setErrors] = useState<ErrorEntry[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -89,7 +87,10 @@ export default function HomePage() {
   const fetchReports = useCallback(async () => {
     setLoadingReports(true);
     try {
-      const search = dateFilter ? `?date=${encodeURIComponent(dateFilter)}` : "";
+      const params = new URLSearchParams();
+      if (dateFilter) params.set("date", dateFilter);
+      if (nameFilter.trim()) params.set("name", nameFilter.trim());
+      const search = params.toString() ? `?${params.toString()}` : "";
       const res = await fetch(`/api/reports${search}`);
       const data = await res.json();
       if (res.ok) {
@@ -105,11 +106,15 @@ export default function HomePage() {
     } finally {
       setLoadingReports(false);
     }
-  }, [dateFilter, addError]);
+  }, [dateFilter, nameFilter, addError]);
 
   // Load reports on mount
+  const initialFetchRef = useRef(false);
   useEffect(() => {
-    fetchReports();
+    if (!initialFetchRef.current) {
+      initialFetchRef.current = true;
+      fetchReports();
+    }
   }, [fetchReports]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -407,27 +412,57 @@ export default function HomePage() {
         {/* Report List Section */}
         <Card className="shadow-sm border-slate-200">
           <CardContent className="p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-base font-semibold text-slate-900">
-                分析报告列表
-              </h2>
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-slate-400" />
+            <h2 className="text-base font-semibold text-slate-900 mb-4">
+              分析报告列表
+            </h2>
+
+            {/* Search Bar */}
+            <div className="flex flex-wrap items-end gap-3 mb-4 pb-4 border-b border-slate-100">
+              <div className="flex-1 min-w-[200px]">
+                <Label className="text-xs font-medium text-slate-500 mb-1.5 block">
+                  报告名称
+                </Label>
+                <Input
+                  type="text"
+                  value={nameFilter}
+                  onChange={(e) => setNameFilter(e.target.value)}
+                  placeholder="输入报告名称模糊搜索"
+                  className="h-9 text-sm"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") fetchReports();
+                  }}
+                />
+              </div>
+              <div className="w-44">
+                <Label className="text-xs font-medium text-slate-500 mb-1.5 block">
+                  生成日期
+                </Label>
                 <Input
                   type="date"
                   value={dateFilter}
                   onChange={(e) => setDateFilter(e.target.value)}
-                  className="w-40 h-8 text-sm"
-                  placeholder="按日期筛选"
+                  className="h-9 text-sm"
                 />
-                {dateFilter && (
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  onClick={fetchReports}
+                  className="h-9 px-4 text-sm bg-indigo-500 hover:bg-indigo-600"
+                >
+                  <Search className="w-3.5 h-3.5 mr-1.5" />
+                  查询
+                </Button>
+                {(nameFilter || dateFilter) && (
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 px-2"
-                    onClick={() => setDateFilter("")}
+                    className="h-9 px-2 text-xs text-slate-500"
+                    onClick={() => {
+                      setNameFilter("");
+                      setDateFilter("");
+                    }}
                   >
-                    <X className="w-3 h-3" />
+                    重置
                   </Button>
                 )}
               </div>
@@ -445,48 +480,52 @@ export default function HomePage() {
                 <p className="text-xs mt-1">上传Excel文件并生成报告后将在此显示</p>
               </div>
             ) : (
-              <div className="space-y-2">
-                {reports.map((report) => (
-                  <Link
-                    key={report.id}
-                    href={`/report/${report.id}`}
-                    className="flex items-center gap-3 p-3 rounded-lg hover:bg-slate-50 transition-colors group border border-transparent hover:border-slate-200"
-                  >
-                    <div className="w-8 h-8 rounded-lg bg-indigo-100 flex items-center justify-center shrink-0">
-                      <FileSpreadsheet className="w-4 h-4 text-indigo-600" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-800 truncate group-hover:text-indigo-600 transition-colors">
+              <div>
+                {/* Table Header */}
+                <div className="grid grid-cols-[1fr_160px_100px_80px] gap-3 px-3 py-2 text-xs font-semibold text-slate-500 bg-slate-50 rounded-t-lg border border-slate-200 border-b-0">
+                  <span>报告名称</span>
+                  <span>生成日期</span>
+                  <span className="text-center">源文件</span>
+                  <span className="text-center">状态</span>
+                </div>
+                {/* Table Body */}
+                <div className="border border-slate-200 rounded-b-lg divide-y divide-slate-100">
+                  {reports.map((report) => (
+                    <Link
+                      key={report.id}
+                      href={`/report/${report.id}`}
+                      className="grid grid-cols-[1fr_160px_100px_80px] gap-3 px-3 py-3 hover:bg-slate-50 transition-colors group items-center"
+                    >
+                      <span className="text-sm font-medium text-slate-800 truncate group-hover:text-indigo-600 transition-colors">
                         {report.name}
-                      </p>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        源文件: {report.excel_name}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Badge
-                        variant={
-                          report.status === "completed"
-                            ? "default"
-                            : report.status === "generating"
-                            ? "secondary"
-                            : "destructive"
-                        }
-                        className="text-xs"
-                      >
-                        {report.status === "completed"
-                          ? "已完成"
-                          : report.status === "generating"
-                          ? "生成中"
-                          : "失败"}
-                      </Badge>
-                      <span className="text-xs text-slate-400">
+                      </span>
+                      <span className="text-xs text-slate-500">
                         {formatDate(report.created_at)}
                       </span>
-                      <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-indigo-500 transition-colors" />
-                    </div>
-                  </Link>
-                ))}
+                      <span className="text-xs text-slate-400 truncate text-center" title={report.excel_name}>
+                        {report.excel_name}
+                      </span>
+                      <div className="flex justify-center">
+                        <Badge
+                          variant={
+                            report.status === "completed"
+                              ? "default"
+                              : report.status === "generating"
+                              ? "secondary"
+                              : "destructive"
+                          }
+                          className="text-xs"
+                        >
+                          {report.status === "completed"
+                            ? "已完成"
+                            : report.status === "generating"
+                            ? "生成中"
+                            : "失败"}
+                        </Badge>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
               </div>
             )}
           </CardContent>

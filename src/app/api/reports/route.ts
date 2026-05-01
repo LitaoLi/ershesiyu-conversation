@@ -6,6 +6,7 @@ export async function GET(request: NextRequest) {
     const client = getSupabaseClient();
     const { searchParams } = new URL(request.url);
     const dateFilter = searchParams.get("date");
+    const nameFilter = searchParams.get("name");
 
     let query = client
       .from("reports")
@@ -17,6 +18,10 @@ export async function GET(request: NextRequest) {
       const start = `${dateFilter}T00:00:00+00:00`;
       const end = `${dateFilter}T23:59:59+00:00`;
       query = query.gte("created_at", start).lte("created_at", end);
+    }
+
+    if (nameFilter) {
+      query = query.ilike("name", `%${nameFilter}%`);
     }
 
     const { data, error } = await query;
