@@ -92,8 +92,8 @@ async function callKimiAPI(messages: ChatMessage[], temperature: number): Promis
     body: JSON.stringify({
       model: KIMI_MODEL,
       messages,
-      // Kimi K2.6 只支持 temperature=1
-      temperature: 1,
+      // Kimi K2.6 只允许 temperature=0.6
+      temperature: 0.6,
     }),
   });
 
