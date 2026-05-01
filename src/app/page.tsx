@@ -10,6 +10,7 @@ import {
   Search,
   AlertTriangle,
   Trash2,
+  ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -26,6 +27,21 @@ import {
 } from "@/components/ui/dialog";
 import Link from "next/link";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+const MODEL_OPTIONS: { label: string; value: string }[] = [
+  { label: "默认模型（豆包）", value: "doubao-seed-2-0-pro-260215" },
+  { label: "Kimi2.6", value: "kimi-k2-5-260127" },
+  { label: "DeepSeekV4", value: "deepseek-v3-2-251201" },
+  { label: "GLM5.1", value: "glm-5-0-260211" },
+  { label: "GPT5.5", value: "qwen-3-5-plus-260215" },
+];
 
 interface ReportItem {
   id: string;
@@ -53,6 +69,7 @@ let errorIdCounter = 0;
 export default function HomePage() {
   const [files, setFiles] = useState<File[]>([]);
   const [prompt, setPrompt] = useState("");
+  const [selectedModel, setSelectedModel] = useState(MODEL_OPTIONS[0].value);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatingItems, setGeneratingItems] = useState<GeneratingItem[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
@@ -249,6 +266,7 @@ export default function HomePage() {
         const formData = new FormData();
         formData.append("file", files[i]);
         formData.append("prompt", prompt.trim());
+        formData.append("model", selectedModel);
 
         const res = await fetch("/api/generate-report", {
           method: "POST",
@@ -389,6 +407,25 @@ export default function HomePage() {
                 </div>
               </div>
             )}
+
+            {/* Model Selection */}
+            <div>
+              <Label className="text-sm font-medium text-slate-700 mb-2 block">
+                模型选择
+              </Label>
+              <Select value={selectedModel} onValueChange={setSelectedModel}>
+                <SelectTrigger className="w-full h-10 text-sm">
+                  <SelectValue placeholder="选择模型" />
+                </SelectTrigger>
+                <SelectContent>
+                  {MODEL_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
 
             {/* Prompt Input */}
             <div>

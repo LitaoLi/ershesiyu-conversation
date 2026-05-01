@@ -74,6 +74,7 @@ export async function POST(request: NextRequest) {
     const formData = await request.formData();
     const file = formData.get("file") as File | null;
     const prompt = formData.get("prompt") as string | null;
+    const model = (formData.get("model") as string | null) || "doubao-seed-2-0-pro-260215";
 
     if (!file) {
       return NextResponse.json({ error: "请上传Excel文件" }, { status: 400 });
@@ -153,7 +154,7 @@ ${prompt}
       ];
 
       const response = await llmClient.invoke(messages, {
-        model: "doubao-seed-2-0-pro-260215",
+        model,
         temperature: 0.3,
       });
 
