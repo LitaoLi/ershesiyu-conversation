@@ -1,35 +1,503 @@
-import type { Metadata } from 'next';
-import Image from 'next/image';
+"use client";
 
-export const metadata: Metadata = {
-  title: '扣子编程 - AI 开发伙伴',
-  description: '扣子编程，你的 AI 开发伙伴已就位',
-};
+import { useState, useCallback, useRef, useEffect } from "react";
+import {
+  Upload,
+  FileSpreadsheet,
+  Sparkles,
+  Trash2,
+  Calendar,
+  ChevronRight,
+  Loader2,
+  X,
+  Search,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import Link from "next/link";
 
-export default function Home() {
+interface ReportItem {
+  id: string;
+  name: string;
+  excel_name: string;
+  status: string;
+  created_at: string;
+}
+
+interface GeneratingItem {
+  excelName: string;
+  status: "generating" | "done" | "error";
+  error?: string;
+}
+
+export default function HomePage() {
+  const [files, setFiles] = useState<File[]>([]);
+  const [prompt, setPrompt] = useState("");
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generatingItems, setGeneratingItems] = useState<GeneratingItem[]>([]);
+  const [reports, setReports] = useState<ReportItem[]>([]);
+  const [loadingReports, setLoadingReports] = useState(true);
+  const [dateFilter, setDateFilter] = useState("");
+  const [showProgress, setShowProgress] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const fetchReports = useCallback(async () => {
+    setLoadingReports(true);
+    try {
+      const search = dateFilter ? `?date=${encodeURIComponent(dateFilter)}` : "";
+      const res = await fetch(`/api/reports${search}`);
+      const data = await res.json();
+      if (data.reports) {
+        setReports(data.reports);
+      }
+    } catch (err) {
+      console.error("Failed to fetch reports:", err);
+    } finally {
+      setLoadingReports(false);
+    }
+  }, [dateFilter]);
+
+  // Load reports on mount
+  useEffect(() => {
+    fetchReports();
+  }, [fetchReports]);
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files;
+    if (!selected) return;
+    const newFiles = Array.from(selected).filter(
+      (f) =>
+        f.name.endsWith(".xlsx") ||
+        f.name.endsWith(".xls") ||
+        f.name.endsWith(".csv")
+    );
+    setFiles((prev) => {
+      const existingNames = new Set(prev.map((f) => f.name));
+      const unique = newFiles.filter((f) => !existingNames.has(f.name));
+      return [...prev, ...unique];
+    });
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const dropped = Array.from(e.dataTransfer.files).filter(
+      (f) =>
+        f.name.endsWith(".xlsx") ||
+        f.name.endsWith(".xls") ||
+        f.name.endsWith(".csv")
+    );
+    setFiles((prev) => {
+      const existingNames = new Set(prev.map((f) => f.name));
+      const unique = dropped.filter((f) => !existingNames.has(f.name));
+      return [...prev, ...unique];
+    });
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+  };
+
+  const removeFile = (index: number) => {
+    setFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleGenerate = async () => {
+    if (files.length === 0 || !prompt.trim()) return;
+    setIsGenerating(true);
+    setShowProgress(true);
+
+    const items: GeneratingItem[] = files.map((f) => ({
+      excelName: f.name,
+      status: "generating",
+    }));
+    setGeneratingItems(items);
+
+    for (let i = 0; i < files.length; i++) {
+      try {
+        const formData = new FormData();
+        formData.append("file", files[i]);
+        formData.append("prompt", prompt.trim());
+
+        const res = await fetch("/api/generate-report", {
+          method: "POST",
+          body: formData,
+        });
+
+        const data = await res.json();
+
+        setGeneratingItems((prev) =>
+          prev.map((item, idx) =>
+            idx === i
+              ? {
+                  ...item,
+                  status: res.ok && data.success ? "done" : "error",
+                  error: data.error,
+                }
+              : item
+          )
+        );
+      } catch {
+        setGeneratingItems((prev) =>
+          prev.map((item, idx) =>
+            idx === i ? { ...item, status: "error", error: "网络请求失败" } : item
+          )
+        );
+      }
+    }
+
+    setIsGenerating(false);
+    setFiles([]);
+    setPrompt("");
+    fetchReports();
+  };
+
+  const formatDate = (dateStr: string) => {
+    const d = new Date(dateStr);
+    return d.toLocaleString("zh-CN", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
+  const allDone =
+    generatingItems.length > 0 &&
+    generatingItems.every((item) => item.status !== "generating");
+
   return (
-    <div className="flex h-full items-center justify-center bg-background text-foreground transition-colors duration-300 dark:bg-background dark:text-foreground overflow-hidden min-h-screen">
-      {/* 主容器 */}
-      <main className="flex w-full h-full max-w-3xl flex-col items-center justify-center px-16 py-32 sm:items-center">
-        <div className="flex flex-col items-center justify-between gap-4">
-           <Image
-            src="https://lf-coze-web-cdn.coze.cn/obj/eden-cn/lm-lgvj/ljhwZthlaukjlkulzlp/coze-coding/icon/coze-coding.gif"
-            alt="扣子编程 Logo"
-            width={156}
-            height={130}
-          />
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100">
+      {/* Header */}
+      <header className="border-b bg-white/80 backdrop-blur-sm sticky top-0 z-10">
+        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
+            <FileSpreadsheet className="w-5 h-5 text-white" />
+          </div>
           <div>
-            <div className="flex flex-col items-center gap-2 text-center sm:items-center sm:text-center">
-              <h1 className="max-w-xl text-base font-semibold leading-tight tracking-tight text-foreground dark:text-foreground">
-                应用开发中
-              </h1>
-              <p className="max-w-2xl text-sm leading-8 text-muted-foreground dark:text-muted-foreground">
-                请稍后，页面即将呈现
-              </p>
-            </div>
+            <h1 className="text-lg font-bold text-slate-900">
+              二奢C2P私域顾问聊天记录分析系统
+            </h1>
+            <p className="text-xs text-slate-500">
+              上传Excel聊天记录，AI智能分析生成专业报告
+            </p>
           </div>
         </div>
+      </header>
+
+      <main className="max-w-5xl mx-auto px-6 py-8 space-y-8">
+        {/* Upload & Prompt Section */}
+        <Card className="shadow-sm border-slate-200">
+          <CardContent className="p-6 space-y-5">
+            {/* Upload Area */}
+            <div>
+              <Label className="text-sm font-medium text-slate-700 mb-2 block">
+                上传Excel文件
+              </Label>
+              <div
+                onDrop={handleDrop}
+                onDragOver={handleDragOver}
+                onClick={() => fileInputRef.current?.click()}
+                className="border-2 border-dashed border-slate-300 rounded-xl p-8 text-center cursor-pointer hover:border-indigo-400 hover:bg-indigo-50/30 transition-colors"
+              >
+                <Upload className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                <p className="text-sm text-slate-600 font-medium">
+                  点击或拖拽上传Excel文件
+                </p>
+                <p className="text-xs text-slate-400 mt-1">
+                  支持 .xlsx / .xls / .csv 格式，可批量上传
+                </p>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleFileSelect}
+                  className="hidden"
+                />
+              </div>
+            </div>
+
+            {/* File List */}
+            {files.length > 0 && (
+              <div className="space-y-2">
+                <Label className="text-sm font-medium text-slate-700">
+                  已选择 {files.length} 个文件
+                </Label>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {files.map((file, idx) => (
+                    <div
+                      key={file.name + idx}
+                      className="flex items-center gap-2 bg-slate-50 rounded-lg px-3 py-2 text-sm"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 text-indigo-500 shrink-0" />
+                      <span className="text-slate-700 truncate flex-1">
+                        {file.name}
+                      </span>
+                      <span className="text-xs text-slate-400 shrink-0">
+                        {(file.size / 1024).toFixed(1)} KB
+                      </span>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeFile(idx);
+                        }}
+                        className="text-slate-400 hover:text-red-500 shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Prompt Input */}
+            <div>
+              <Label className="text-sm font-medium text-slate-700 mb-2 block">
+                分析提示词
+              </Label>
+              <Textarea
+                placeholder="请输入您希望如何分析上传的Excel聊天记录的要求，例如：分析每位顾问的回复效率、客户满意度趋势、常见问题分类..."
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                className="min-h-[100px] resize-none"
+              />
+            </div>
+
+            {/* Generate Button */}
+            <Button
+              onClick={handleGenerate}
+              disabled={isGenerating || files.length === 0 || !prompt.trim()}
+              className="w-full bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white h-11 text-sm font-medium"
+            >
+              {isGenerating ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  正在生成报告...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4 mr-2" />
+                  生成报告
+                </>
+              )}
+            </Button>
+          </CardContent>
+        </Card>
+
+        {/* Report List Section */}
+        <Card className="shadow-sm border-slate-200">
+          <CardContent className="p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-base font-semibold text-slate-900">
+                分析报告列表
+              </h2>
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-slate-400" />
+                <Input
+                  type="date"
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  className="w-40 h-8 text-sm"
+                  placeholder="按日期筛选"
+                />
+                {dateFilter && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 px-2"
+                    onClick={() => setDateFilter("")}
+                  >
+                    <X className="w-3 h-3" />
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {loadingReports ? (
+              <div className="text-center py-10 text-slate-400">
+                <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />
+                <p className="text-sm">加载中...</p>
+              </div>
+            ) : reports.length === 0 ? (
+              <div className="text-center py-10 text-slate-400">
+                <Search className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                <p className="text-sm">暂无分析报告</p>
+                <p className="text-xs mt-1">上传Excel文件并生成报告后将在此显示</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {reports.map((report) => (
+                  <Link
+                    key={report.id}
+                    href={`/report/${report.id}`}
+                    className="flex items-center gap-3 p-3 rounded-lg hover:bg-slate-50 transition-colors group border border-transparent hover:border-slate-200"
+                  >
+                    <div className="w-8 h-8 rounded-lg bg-indigo-100 flex items-center justify-center shrink-0">
+                      <FileSpreadsheet className="w-4 h-4 text-indigo-600" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-800 truncate group-hover:text-indigo-600 transition-colors">
+                        {report.name}
+                      </p>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        源文件: {report.excel_name}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge
+                        variant={
+                          report.status === "completed"
+                            ? "default"
+                            : report.status === "generating"
+                            ? "secondary"
+                            : "destructive"
+                        }
+                        className="text-xs"
+                      >
+                        {report.status === "completed"
+                          ? "已完成"
+                          : report.status === "generating"
+                          ? "生成中"
+                          : "失败"}
+                      </Badge>
+                      <span className="text-xs text-slate-400">
+                        {formatDate(report.created_at)}
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-indigo-500 transition-colors" />
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </main>
+
+      {/* Progress Dialog */}
+      <Dialog open={showProgress && !allDone} onOpenChange={() => {}}>
+        <DialogContent className="sm:max-w-md" onPointerDownOutside={(e) => e.preventDefault()}>
+          <DialogHeader>
+            <DialogTitle>正在生成分析报告</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            {generatingItems.map((item, idx) => (
+              <div
+                key={idx}
+                className="flex items-center gap-3 text-sm p-2 rounded-lg bg-slate-50"
+              >
+                {item.status === "generating" ? (
+                  <Loader2 className="w-4 h-4 text-indigo-500 animate-spin shrink-0" />
+                ) : item.status === "done" ? (
+                  <div className="w-4 h-4 rounded-full bg-green-500 flex items-center justify-center shrink-0">
+                    <svg className="w-2.5 h-2.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                  </div>
+                ) : (
+                  <div className="w-4 h-4 rounded-full bg-red-500 flex items-center justify-center shrink-0">
+                    <X className="w-2.5 h-2.5 text-white" />
+                  </div>
+                )}
+                <span className="text-slate-700 truncate flex-1">
+                  {item.excelName}
+                </span>
+                <span
+                  className={
+                    item.status === "generating"
+                      ? "text-indigo-500"
+                      : item.status === "done"
+                      ? "text-green-600"
+                      : "text-red-500"
+                  }
+                >
+                  {item.status === "generating"
+                    ? "生成中..."
+                    : item.status === "done"
+                    ? "已完成"
+                    : "失败"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Completed Dialog */}
+      <Dialog
+        open={showProgress && allDone}
+        onOpenChange={(open) => {
+          if (!open) setShowProgress(false);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>报告生成完成</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            {generatingItems.map((item, idx) => (
+              <div
+                key={idx}
+                className="flex items-center gap-3 text-sm p-2 rounded-lg bg-slate-50"
+              >
+                {item.status === "done" ? (
+                  <div className="w-4 h-4 rounded-full bg-green-500 flex items-center justify-center shrink-0">
+                    <svg className="w-2.5 h-2.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                  </div>
+                ) : (
+                  <div className="w-4 h-4 rounded-full bg-red-500 flex items-center justify-center shrink-0">
+                    <X className="w-2.5 h-2.5 text-white" />
+                  </div>
+                )}
+                <span className="text-slate-700 truncate flex-1">
+                  {item.excelName}
+                </span>
+                <span
+                  className={
+                    item.status === "done" ? "text-green-600" : "text-red-500"
+                  }
+                >
+                  {item.status === "done" ? "已完成" : "失败"}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-end gap-2 mt-2">
+            <Button
+              variant="outline"
+              onClick={() => setShowProgress(false)}
+              className="text-sm"
+            >
+              关闭
+            </Button>
+            <Button
+              onClick={() => {
+                setShowProgress(false);
+                fetchReports();
+              }}
+              className="text-sm bg-indigo-500 hover:bg-indigo-600"
+            >
+              查看报告
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

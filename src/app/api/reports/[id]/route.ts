@@ -1,0 +1,51 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getSupabaseClient } from "@/storage/database/supabase-client";
+import { S3Storage } from "coze-coding-dev-sdk";
+
+const storage = new S3Storage({
+  endpointUrl: process.env.COZE_BUCKET_ENDPOINT_URL,
+  accessKey: "",
+  secretKey: "",
+  bucketName: process.env.COZE_BUCKET_NAME,
+  region: "cn-beijing",
+});
+
+export async function GET(
+  _request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await params;
+    const client = getSupabaseClient();
+
+    const { data, error } = await client
+      .from("reports")
+      .select("id, name, excel_name, status, created_at, report_key")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`查询报告失败: ${error.message}`);
+    }
+
+    if (!data) {
+      return NextResponse.json({ error: "报告不存在" }, { status: 404 });
+    }
+
+    // Read the HTML report from S3
+    const reportBuffer = await storage.readFile({ fileKey: data.report_key });
+    const reportHtml = reportBuffer.toString("utf-8");
+
+    return NextResponse.json({
+      id: data.id,
+      name: data.name,
+      excel_name: data.excel_name,
+      status: data.status,
+      created_at: data.created_at,
+      report_html: reportHtml,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "获取报告失败";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

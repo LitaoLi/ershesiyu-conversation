@@ -1,0 +1,181 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getSupabaseClient } from "@/storage/database/supabase-client";
+import { S3Storage, LLMClient, Config, HeaderUtils } from "coze-coding-dev-sdk";
+import * as XLSX from "xlsx";
+
+const storage = new S3Storage({
+  endpointUrl: process.env.COZE_BUCKET_ENDPOINT_URL,
+  accessKey: "",
+  secretKey: "",
+  bucketName: process.env.COZE_BUCKET_NAME,
+  region: "cn-beijing",
+});
+
+function excelToText(buffer: Buffer, fileName: string): string {
+  const workbook = XLSX.read(buffer, { type: "buffer" });
+  const parts: string[] = [];
+
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    const jsonData = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+      defval: "",
+    });
+
+    if (jsonData.length === 0) continue;
+
+    parts.push(`--- 工作表: ${sheetName} ---`);
+    const headers = Object.keys(jsonData[0]);
+    parts.push(`列名: ${headers.join(", ")}`);
+
+    for (const row of jsonData) {
+      const rowStr = headers
+        .map((h) => `${h}: ${row[h] ?? ""}`)
+        .join(" | ");
+      parts.push(rowStr);
+    }
+  }
+
+  return parts.join("\n");
+}
+
+function generateReportName(excelName: string): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  const h = String(now.getHours()).padStart(2, "0");
+  const datePrefix = `${y}${m}${d}${h}`;
+  const baseName = excelName.replace(/\.(xlsx|xls|csv)$/i, "");
+  return `${datePrefix}_${baseName}`;
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const formData = await request.formData();
+    const file = formData.get("file") as File | null;
+    const prompt = formData.get("prompt") as string | null;
+
+    if (!file) {
+      return NextResponse.json({ error: "请上传Excel文件" }, { status: 400 });
+    }
+    if (!prompt?.trim()) {
+      return NextResponse.json({ error: "请输入分析提示词" }, { status: 400 });
+    }
+
+    // Read file buffer
+    const arrayBuffer = await file.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+
+    // Parse Excel to text
+    const excelText = excelToText(buffer, file.name);
+
+    if (!excelText.trim()) {
+      return NextResponse.json(
+        { error: "Excel文件内容为空" },
+        { status: 400 }
+      );
+    }
+
+    // Generate report name
+    const reportName = generateReportName(file.name);
+
+    // Insert a pending report record into DB
+    const client = getSupabaseClient();
+    const { data: reportData, error: insertError } = await client
+      .from("reports")
+      .insert({
+        name: reportName,
+        excel_name: file.name,
+        prompt: prompt.trim(),
+        report_key: "pending",
+        status: "generating",
+      })
+      .select("id")
+      .single();
+
+    if (insertError) {
+      throw new Error(`创建报告记录失败: ${insertError.message}`);
+    }
+
+    const reportId = reportData.id;
+
+    try {
+      // Call LLM to generate analysis report
+      const customHeaders = HeaderUtils.extractForwardHeaders(request.headers);
+      const config = new Config();
+      const llmClient = new LLMClient(config, customHeaders);
+
+      const systemPrompt = `你是一位专业的二奢(二手奢侈品)行业C2P私域顾问聊天记录分析专家。你需要根据用户提供的聊天记录数据和用户的分析要求，生成一份专业的HTML格式分析报告。
+
+要求：
+1. 报告必须使用完整的HTML格式，包含内联CSS样式，确保美观大方
+2. 报告结构应包含：标题、概述、详细分析、结论与建议等部分
+3. 使用表格、列表等HTML元素使报告清晰易读
+4. 配色方案使用专业商务风格，主色调使用深蓝(#1e3a5f)和浅灰
+5. 数据引用要准确，分析要有洞察力
+6. 报告必须是纯HTML，不要包含<!DOCTYPE>、<html>、<head>、<body>等外层标签，只需要从<div>开始的内容`;
+
+      const userMessage = `以下是从Excel文件"${file.name}"中提取的聊天记录数据：
+
+${excelText}
+
+---
+
+我的分析要求：
+${prompt}
+
+请根据以上聊天记录数据和分析要求，生成一份详细的HTML格式分析报告。`;
+
+      const messages = [
+        { role: "system" as const, content: systemPrompt },
+        { role: "user" as const, content: userMessage },
+      ];
+
+      const response = await llmClient.invoke(messages, {
+        model: "doubao-seed-2-0-pro-260215",
+        temperature: 0.3,
+      });
+
+      const reportHtml = response.content;
+
+      // Upload report HTML to S3
+      const reportKey = await storage.uploadFile({
+        fileContent: Buffer.from(reportHtml, "utf-8"),
+        fileName: `reports/${reportName}.html`,
+        contentType: "text/html; charset=utf-8",
+      });
+
+      // Update report record in DB
+      const { error: updateError } = await client
+        .from("reports")
+        .update({
+          report_key: reportKey,
+          status: "completed",
+        })
+        .eq("id", reportId);
+
+      if (updateError) {
+        throw new Error(`更新报告记录失败: ${updateError.message}`);
+      }
+
+      return NextResponse.json({
+        success: true,
+        report_id: reportId,
+        report_name: reportName,
+      });
+    } catch (llmError) {
+      // Update report status to failed
+      await client
+        .from("reports")
+        .update({ status: "failed" })
+        .eq("id", reportId);
+
+      const message =
+        llmError instanceof Error ? llmError.message : "生成报告失败";
+      return NextResponse.json({ error: message }, { status: 500 });
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "处理请求失败";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
