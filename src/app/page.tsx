@@ -209,7 +209,13 @@ export default function HomePage() {
     if (!confirm(`确定要删除报告「${name}」吗？此操作不可恢复。`)) return;
     try {
       const res = await fetch(`/api/reports/${id}`, { method: "DELETE" });
-      const data = await res.json();
+      let data: { success?: boolean; error?: string };
+      try {
+        data = await res.json();
+      } catch {
+        addError(`删除报告 - ${name}`, `服务器返回异常 (HTTP ${res.status})，响应内容无法解析`);
+        return;
+      }
       if (res.ok && data.success) {
         setSelectedIds((prev) => {
           const next = new Set(prev);
@@ -236,7 +242,13 @@ export default function HomePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: Array.from(selectedIds) }),
       });
-      const data = await res.json();
+      let data: { success?: boolean; error?: string; deletedCount?: number };
+      try {
+        data = await res.json();
+      } catch {
+        addError("批量删除报告", `服务器返回异常 (HTTP ${res.status})，响应内容无法解析`);
+        return;
+      }
       if (res.ok && data.success) {
         setSelectedIds(new Set());
         fetchReports();
