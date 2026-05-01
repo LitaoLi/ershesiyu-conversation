@@ -11,6 +11,7 @@ import {
   Loader2,
   X,
   Search,
+  AlertTriangle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -23,6 +24,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
 } from "@/components/ui/dialog";
 import Link from "next/link";
 
@@ -40,6 +42,15 @@ interface GeneratingItem {
   error?: string;
 }
 
+interface ErrorEntry {
+  id: string;
+  time: string;
+  source: string;
+  message: string;
+}
+
+let errorIdCounter = 0;
+
 export default function HomePage() {
   const [files, setFiles] = useState<File[]>([]);
   const [prompt, setPrompt] = useState("");
@@ -49,7 +60,31 @@ export default function HomePage() {
   const [loadingReports, setLoadingReports] = useState(true);
   const [dateFilter, setDateFilter] = useState("");
   const [showProgress, setShowProgress] = useState(false);
+  const [errors, setErrors] = useState<ErrorEntry[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const errorListRef = useRef<HTMLDivElement>(null);
+
+  const addError = useCallback((source: string, message: string) => {
+    const entry: ErrorEntry = {
+      id: `err_${++errorIdCounter}`,
+      time: new Date().toLocaleString("zh-CN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }),
+      source,
+      message,
+    };
+    setErrors((prev) => [entry, ...prev]);
+    // Auto-scroll to bottom of error list
+    setTimeout(() => {
+      errorListRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    }, 50);
+  }, []);
+
+  const clearErrors = useCallback(() => {
+    setErrors([]);
+  }, []);
 
   const fetchReports = useCallback(async () => {
     setLoadingReports(true);
@@ -57,15 +92,20 @@ export default function HomePage() {
       const search = dateFilter ? `?date=${encodeURIComponent(dateFilter)}` : "";
       const res = await fetch(`/api/reports${search}`);
       const data = await res.json();
-      if (data.reports) {
-        setReports(data.reports);
+      if (res.ok) {
+        if (data.reports) {
+          setReports(data.reports);
+        }
+      } else {
+        addError("查询报告列表", data.error || `请求失败 (HTTP ${res.status})`);
       }
     } catch (err) {
-      console.error("Failed to fetch reports:", err);
+      const msg = err instanceof Error ? err.message : "网络请求失败";
+      addError("查询报告列表", msg);
     } finally {
       setLoadingReports(false);
     }
-  }, [dateFilter]);
+  }, [dateFilter, addError]);
 
   // Load reports on mount
   useEffect(() => {
@@ -81,6 +121,9 @@ export default function HomePage() {
         f.name.endsWith(".xls") ||
         f.name.endsWith(".csv")
     );
+    if (newFiles.length < selected.length) {
+      addError("文件上传", `${selected.length - newFiles.length} 个文件格式不支持，已自动过滤（仅支持 .xlsx/.xls/.csv）`);
+    }
     setFiles((prev) => {
       const existingNames = new Set(prev.map((f) => f.name));
       const unique = newFiles.filter((f) => !existingNames.has(f.name));
@@ -138,23 +181,29 @@ export default function HomePage() {
 
         const data = await res.json();
 
+        if (res.ok && data.success) {
+          setGeneratingItems((prev) =>
+            prev.map((item, idx) =>
+              idx === i ? { ...item, status: "done" } : item
+            )
+          );
+        } else {
+          const errorMsg = data.error || `生成失败 (HTTP ${res.status})`;
+          setGeneratingItems((prev) =>
+            prev.map((item, idx) =>
+              idx === i ? { ...item, status: "error", error: errorMsg } : item
+            )
+          );
+          addError(`生成报告 - ${files[i].name}`, errorMsg);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "网络请求失败";
         setGeneratingItems((prev) =>
           prev.map((item, idx) =>
-            idx === i
-              ? {
-                  ...item,
-                  status: res.ok && data.success ? "done" : "error",
-                  error: data.error,
-                }
-              : item
+            idx === i ? { ...item, status: "error", error: msg } : item
           )
         );
-      } catch {
-        setGeneratingItems((prev) =>
-          prev.map((item, idx) =>
-            idx === i ? { ...item, status: "error", error: "网络请求失败" } : item
-          )
-        );
+        addError(`生成报告 - ${files[i].name}`, msg);
       }
     }
 
@@ -296,6 +345,62 @@ export default function HomePage() {
                 </>
               )}
             </Button>
+
+            {/* Error Display Area */}
+            {errors.length > 0 && (
+              <div className="rounded-xl border border-red-200 bg-red-50/60 overflow-hidden">
+                <div className="flex items-center justify-between px-4 py-2.5 border-b border-red-200 bg-red-50">
+                  <div className="flex items-center gap-2 text-red-700">
+                    <AlertTriangle className="w-4 h-4" />
+                    <span className="text-sm font-medium">
+                      错误信息 ({errors.length})
+                    </span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-xs text-red-500 hover:text-red-700 hover:bg-red-100"
+                    onClick={clearErrors}
+                  >
+                    清除全部
+                  </Button>
+                </div>
+                <div
+                  ref={errorListRef}
+                  className="max-h-48 overflow-y-auto divide-y divide-red-100"
+                >
+                  {errors.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="px-4 py-2.5 flex items-start gap-3 text-sm"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 text-red-400 mt-0.5 shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-0.5">
+                          <span className="text-xs font-medium text-red-600 bg-red-100 px-1.5 py-0.5 rounded">
+                            {entry.source}
+                          </span>
+                          <span className="text-xs text-red-400">
+                            {entry.time}
+                          </span>
+                        </div>
+                        <p className="text-red-700 text-xs leading-relaxed break-all">
+                          {entry.message}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() =>
+                          setErrors((prev) => prev.filter((e) => e.id !== entry.id))
+                        }
+                        className="text-red-300 hover:text-red-500 shrink-0 mt-0.5"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -393,6 +498,7 @@ export default function HomePage() {
         <DialogContent className="sm:max-w-md" onPointerDownOutside={(e) => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>正在生成分析报告</DialogTitle>
+            <DialogDescription className="sr-only">批量生成报告进度</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
             {generatingItems.map((item, idx) => (
@@ -447,6 +553,7 @@ export default function HomePage() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>报告生成完成</DialogTitle>
+            <DialogDescription className="sr-only">批量生成报告结果</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
             {generatingItems.map((item, idx) => (
