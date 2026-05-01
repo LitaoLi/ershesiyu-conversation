@@ -209,11 +209,12 @@ export default function HomePage() {
     if (!confirm(`确定要删除报告「${name}」吗？此操作不可恢复。`)) return;
     try {
       const res = await fetch(`/api/reports/${id}`, { method: "DELETE" });
+      const text = await res.text();
       let data: { success?: boolean; error?: string };
       try {
-        data = await res.json();
+        data = JSON.parse(text);
       } catch {
-        addError(`删除报告 - ${name}`, `服务器返回异常 (HTTP ${res.status})，响应内容无法解析`);
+        addError(`删除报告 - ${name}`, `服务器返回异常 (HTTP ${res.status})，响应内容: ${text || "(空)"}`);
         return;
       }
       if (res.ok && data.success) {
@@ -228,7 +229,7 @@ export default function HomePage() {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "网络请求失败";
-      addError(`删除报告 - ${name}`, msg);
+      addError(`删除报告 - ${name}`, `请求异常: ${msg}`);
     }
   };
 
@@ -242,11 +243,12 @@ export default function HomePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: Array.from(selectedIds) }),
       });
+      const text = await res.text();
       let data: { success?: boolean; error?: string; deletedCount?: number };
       try {
-        data = await res.json();
+        data = JSON.parse(text);
       } catch {
-        addError("批量删除报告", `服务器返回异常 (HTTP ${res.status})，响应内容无法解析`);
+        addError("批量删除报告", `服务器返回异常 (HTTP ${res.status})，响应内容: ${text || "(空)"}`);
         return;
       }
       if (res.ok && data.success) {
@@ -257,7 +259,7 @@ export default function HomePage() {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "网络请求失败";
-      addError("批量删除报告", msg);
+      addError("批量删除报告", `请求异常: ${msg}，请检查网络连接后重试`);
     } finally {
       setDeleting(false);
     }

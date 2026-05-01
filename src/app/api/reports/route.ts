@@ -12,7 +12,17 @@ const storage = new S3Storage({
 
 export async function DELETE(request: NextRequest) {
   try {
-    const { ids }: { ids: string[] } = await request.json();
+    let ids: string[];
+    try {
+      const body = await request.json();
+      ids = body.ids;
+    } catch (parseErr) {
+      const msg = parseErr instanceof Error ? parseErr.message : "请求体解析失败";
+      return NextResponse.json(
+        { error: `请求体解析失败: ${msg}，请确保请求体为JSON格式` },
+        { status: 400 }
+      );
+    }
 
     if (!ids || !Array.isArray(ids) || ids.length === 0) {
       return NextResponse.json(
