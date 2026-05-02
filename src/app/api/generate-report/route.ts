@@ -80,19 +80,21 @@ interface ChatMessage {
 }
 
 /**
- * 调用 Kimi API 生成回复（后端代理，避免前端跨域和密钥暴露）
+ * 调用 Kimi API 生成回复（流式调用，避免超时）
+ * 使用 stream: true 模式，Kimi 会持续返回数据块，不会触发连接超时
  */
 async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
   const requestBody = {
     model: KIMI_MODEL,
     messages,
-    // 不传 temperature，使用 Kimi API 默认值（K2.6 对 temperature 有严格限制，传参会报错）
+    stream: true, // 流式调用，避免长时间等待超时
+    // 不传 temperature，使用 Kimi API 默认值
   };
 
-  console.log("[Kimi API] 发送请求:", JSON.stringify({
+  console.log("[Kimi API] 发送流式请求:", JSON.stringify({
     model: requestBody.model,
     messageCount: messages.length,
-    temperature: (requestBody as Record<string, unknown>).temperature ?? "未传(使用默认值)",
+    stream: requestBody.stream,
   }));
 
   const response = await fetch(KIMI_API_URL, {
@@ -102,7 +104,7 @@ async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
       Authorization: `Bearer ${KIMI_API_KEY}`,
     },
     body: JSON.stringify(requestBody),
-    signal: AbortSignal.timeout(180000), // 3分钟超时
+    signal: AbortSignal.timeout(600000), // 10分钟总超时（流式模式下一般不会触发）
   });
 
   console.log("[Kimi API] 响应状态:", response.status, response.statusText);
@@ -113,25 +115,61 @@ async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
     try {
       rawResponse = await response.text();
       const errorData = JSON.parse(rawResponse);
-      // 尝试从 Kimi/OpenAI 格式的错误响应中提取可读信息
       const errorMsg =
         errorData?.error?.message ||
         errorData?.message ||
         errorData?.error?.type ||
         JSON.stringify(errorData);
-      errorDetail = `${response.status}: ${errorMsg}\n\n[请求详情] model=${requestBody.model}, temperature=${(requestBody as Record<string, unknown>).temperature ?? "未传"}\n[原始响应] ${rawResponse.substring(0, 500)}`;
+      errorDetail = `${response.status}: ${errorMsg}\n\n[请求详情] model=${requestBody.model}, stream=${requestBody.stream}\n[原始响应] ${rawResponse.substring(0, 500)}`;
     } catch {
-      errorDetail = `${response.status}: ${rawResponse}\n\n[请求详情] model=${requestBody.model}, temperature=${(requestBody as Record<string, unknown>).temperature ?? "未传"}`;
+      errorDetail = `${response.status}: ${rawResponse}\n\n[请求详情] model=${requestBody.model}, stream=${requestBody.stream}`;
     }
     throw new Error(errorDetail);
   }
 
-  const data = await response.json();
-  const content = data?.choices?.[0]?.message?.content;
-  if (!content) {
-    throw new Error("Kimi API 返回内容为空");
+  // 解析 SSE 流式响应
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error("Kimi API 响应体为空，无法读取流");
   }
-  return content;
+
+  const decoder = new TextDecoder();
+  let fullContent = "";
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    // SSE 格式：每行以 "data: " 开头，以 "\n\n" 分隔
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || ""; // 保留最后一个不完整的行
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || !trimmed.startsWith("data: ")) continue;
+      const data = trimmed.slice(6); // 去掉 "data: " 前缀
+      if (data === "[DONE]") continue;
+
+      try {
+        const parsed = JSON.parse(data);
+        const delta = parsed?.choices?.[0]?.delta?.content;
+        if (delta) {
+          fullContent += delta;
+        }
+      } catch {
+        // 忽略无法解析的行
+      }
+    }
+  }
+
+  if (!fullContent) {
+    throw new Error("Kimi API 流式响应内容为空");
+  }
+
+  console.log("[Kimi API] 流式响应完成，总长度:", fullContent.length);
+  return fullContent;
 }
 
 /**
