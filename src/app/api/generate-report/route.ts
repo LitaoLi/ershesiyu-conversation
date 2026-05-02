@@ -83,32 +83,44 @@ interface ChatMessage {
  * 调用 Kimi API 生成回复（后端代理，避免前端跨域和密钥暴露）
  */
 async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
+  const requestBody = {
+    model: KIMI_MODEL,
+    messages,
+    // 不传 temperature，使用 Kimi API 默认值（K2.6 对 temperature 有严格限制，传参会报错）
+  };
+
+  console.log("[Kimi API] 发送请求:", JSON.stringify({
+    model: requestBody.model,
+    messageCount: messages.length,
+    temperature: (requestBody as Record<string, unknown>).temperature ?? "未传(使用默认值)",
+  }));
+
   const response = await fetch(KIMI_API_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${KIMI_API_KEY}`,
     },
-    body: JSON.stringify({
-      model: KIMI_MODEL,
-      messages,
-      // 不传 temperature，使用 Kimi API 默认值（K2.6 对 temperature 有严格限制，传参会报错）
-    }),
+    body: JSON.stringify(requestBody),
   });
+
+  console.log("[Kimi API] 响应状态:", response.status, response.statusText);
 
   if (!response.ok) {
     let errorDetail = "";
+    let rawResponse = "";
     try {
-      const errorData = await response.json();
+      rawResponse = await response.text();
+      const errorData = JSON.parse(rawResponse);
       // 尝试从 Kimi/OpenAI 格式的错误响应中提取可读信息
       const errorMsg =
         errorData?.error?.message ||
         errorData?.message ||
         errorData?.error?.type ||
         JSON.stringify(errorData);
-      errorDetail = `${response.status}: ${errorMsg}`;
+      errorDetail = `${response.status}: ${errorMsg}\n\n[请求详情] model=${requestBody.model}, temperature=${(requestBody as Record<string, unknown>).temperature ?? "未传"}\n[原始响应] ${rawResponse.substring(0, 500)}`;
     } catch {
-      errorDetail = `${response.status}: ${await response.text()}`;
+      errorDetail = `${response.status}: ${rawResponse}\n\n[请求详情] model=${requestBody.model}, temperature=${(requestBody as Record<string, unknown>).temperature ?? "未传"}`;
     }
     throw new Error(errorDetail);
   }
