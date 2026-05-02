@@ -102,6 +102,7 @@ async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
       Authorization: `Bearer ${KIMI_API_KEY}`,
     },
     body: JSON.stringify(requestBody),
+    signal: AbortSignal.timeout(180000), // 3分钟超时
   });
 
   console.log("[Kimi API] 响应状态:", response.status, response.statusText);
@@ -276,10 +277,15 @@ ${prompt}
 
       const message =
         llmError instanceof Error ? llmError.message : "生成报告失败";
-      return NextResponse.json({ error: message }, { status: 500 });
+      const stack =
+        llmError instanceof Error ? llmError.stack : "";
+      console.error("[generate-report] LLM调用失败:", message, stack);
+      return NextResponse.json({ error: `${message}${stack ? `\n[堆栈] ${stack.split("\n").slice(0, 3).join(" | ")}` : ""}` }, { status: 500 });
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : "处理请求失败";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const stack = err instanceof Error ? err.stack : "";
+    console.error("[generate-report] 请求处理失败:", message, stack);
+    return NextResponse.json({ error: `${message}${stack ? `\n[堆栈] ${stack.split("\n").slice(0, 3).join(" | ")}` : ""}` }, { status: 500 });
   }
 }

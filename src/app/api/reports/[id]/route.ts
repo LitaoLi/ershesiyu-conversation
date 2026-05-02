@@ -80,6 +80,20 @@ export async function GET(
       return NextResponse.json({ error: "报告不存在" }, { status: 404 });
     }
 
+    // If report has no content (still generating or failed)
+    if (!data.report_key) {
+      return NextResponse.json({
+        id: data.id,
+        name: data.name,
+        excel_name: data.excel_name,
+        status: data.status,
+        created_at: data.created_at,
+        report_html: data.status === "failed"
+          ? "<div style='padding:40px;text-align:center;color:#dc2626;'><h2>报告生成失败</h2><p>该报告在生成过程中出现错误，请重新生成。</p></div>"
+          : "<div style='padding:40px;text-align:center;color:#2563eb;'><h2>报告正在生成中</h2><p>请稍后再试。</p></div>",
+      });
+    }
+
     // Read the HTML report from S3
     const reportBuffer = await storage.readFile({ fileKey: data.report_key });
     const reportHtml = reportBuffer.toString("utf-8");
