@@ -283,12 +283,32 @@ export default function HomePage() {
         formData.append("prompt", prompt.trim());
         formData.append("model", selectedModel);
 
-        const res = await fetch("/api/generate-report", {
-          method: "POST",
-          body: formData,
-        });
+        // 设置10分钟超时（大模型生成可能需要较长时间）
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10 * 60 * 1000);
 
-        const data = await res.json();
+        let res: Response;
+        try {
+          res = await fetch("/api/generate-report", {
+            method: "POST",
+            body: formData,
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timeoutId);
+        }
+
+        // 先读取文本，再解析JSON，避免非JSON响应导致解析失败
+        const responseText = await res.text();
+        let data: { success?: boolean; error?: string; report?: { id: string; name: string } };
+        try {
+          data = JSON.parse(responseText);
+        } catch {
+          const preview = responseText.substring(0, 200);
+          throw new Error(
+            `服务器返回非JSON响应 (HTTP ${res.status})，响应前200字符: ${preview}`
+          );
+        }
 
         if (res.ok && data.success) {
           setGeneratingItems((prev) =>
@@ -306,7 +326,14 @@ export default function HomePage() {
           addError(`生成报告 - ${files[i].name}`, errorMsg);
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "网络请求失败";
+        let msg: string;
+        if (err instanceof DOMException && err.name === "AbortError") {
+          msg = "请求超时（10分钟），大模型处理时间过长，请尝试使用精简版数据或更换模型";
+        } else if (err instanceof Error) {
+          msg = err.message;
+        } else {
+          msg = "网络请求失败";
+        }
         setGeneratingItems((prev) =>
           prev.map((item, idx) =>
             idx === i ? { ...item, status: "error", error: msg } : item
