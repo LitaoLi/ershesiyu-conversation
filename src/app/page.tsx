@@ -272,10 +272,13 @@ export default function HomePage() {
 
     const items: GeneratingItem[] = files.map((f) => ({
       excelName: f.name,
-      status: "generating",
+      status: "generating" as const,
     }));
     setGeneratingItems(items);
 
+    const reportIds: string[] = [];
+
+    // 逐个提交，后端立即返回 report_id，后台异步生成
     for (let i = 0; i < files.length; i++) {
       try {
         const formData = new FormData();
@@ -283,24 +286,13 @@ export default function HomePage() {
         formData.append("prompt", prompt.trim());
         formData.append("model", selectedModel);
 
-        // 设置10分钟超时（大模型生成可能需要较长时间）
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 10 * 60 * 1000);
+        const res = await fetch("/api/generate-report", {
+          method: "POST",
+          body: formData,
+        });
 
-        let res: Response;
-        try {
-          res = await fetch("/api/generate-report", {
-            method: "POST",
-            body: formData,
-            signal: controller.signal,
-          });
-        } finally {
-          clearTimeout(timeoutId);
-        }
-
-        // 先读取文本，再解析JSON，避免非JSON响应导致解析失败
         const responseText = await res.text();
-        let data: { success?: boolean; error?: string; report?: { id: string; name: string } };
+        let data: { success?: boolean; error?: string; report_id?: string; report_name?: string; status?: string };
         try {
           data = JSON.parse(responseText);
         } catch {
@@ -310,14 +302,10 @@ export default function HomePage() {
           );
         }
 
-        if (res.ok && data.success) {
-          setGeneratingItems((prev) =>
-            prev.map((item, idx) =>
-              idx === i ? { ...item, status: "done" } : item
-            )
-          );
+        if (res.ok && data.success && data.report_id) {
+          reportIds.push(data.report_id);
         } else {
-          const errorMsg = data.error || `生成失败 (HTTP ${res.status})`;
+          const errorMsg = data.error || `提交失败 (HTTP ${res.status})`;
           setGeneratingItems((prev) =>
             prev.map((item, idx) =>
               idx === i ? { ...item, status: "error", error: errorMsg } : item
@@ -326,14 +314,7 @@ export default function HomePage() {
           addError(`生成报告 - ${files[i].name}`, errorMsg);
         }
       } catch (err) {
-        let msg: string;
-        if (err instanceof DOMException && err.name === "AbortError") {
-          msg = "请求超时（10分钟），大模型处理时间过长，请尝试使用精简版数据或更换模型";
-        } else if (err instanceof Error) {
-          msg = err.message;
-        } else {
-          msg = "网络请求失败";
-        }
+        const msg = err instanceof Error ? err.message : "网络请求失败";
         setGeneratingItems((prev) =>
           prev.map((item, idx) =>
             idx === i ? { ...item, status: "error", error: msg } : item
@@ -343,10 +324,67 @@ export default function HomePage() {
       }
     }
 
-    setIsGenerating(false);
+    // 刷新报告列表，显示 generating 状态
+    fetchReports();
+
+    // 轮询检查所有报告是否完成
+    if (reportIds.length > 0) {
+      const pollInterval = setInterval(async () => {
+        try {
+          const res = await fetch("/api/reports");
+          const text = await res.text();
+          let data: { reports: Array<{ id: string; status: string }> };
+          try {
+            data = JSON.parse(text);
+          } catch {
+            return;
+          }
+
+          const reports = data.reports || [];
+          const allDone = reportIds.every((rid) => {
+            const report = reports.find((r) => r.id === rid);
+            return report && (report.status === "completed" || report.status === "failed");
+          });
+
+          // 更新每个文件的生成状态
+          for (let i = 0; i < reportIds.length; i++) {
+            const report = reports.find((r) => r.id === reportIds[i]);
+            if (report?.status === "completed") {
+              setGeneratingItems((prev) =>
+                prev.map((item, idx) =>
+                  idx === i ? { ...item, status: "done" } : item
+                )
+              );
+            } else if (report?.status === "failed") {
+              setGeneratingItems((prev) =>
+                prev.map((item, idx) =>
+                  idx === i ? { ...item, status: "error", error: "报告生成失败，请查看报错区域" } : item
+                )
+              );
+              addError(`生成报告 - ${files[i].name}`, "报告生成失败，后端处理异常");
+            }
+          }
+
+          // 刷新列表
+          fetchReports();
+
+          if (allDone) {
+            clearInterval(pollInterval);
+            setIsGenerating(false);
+          }
+        } catch {
+          // 轮询失败，静默重试
+        }
+      }, 5000); // 每5秒轮询一次
+
+      // 安全兜底：最多轮询30分钟
+      setTimeout(() => clearInterval(pollInterval), 30 * 60 * 1000);
+    } else {
+      setIsGenerating(false);
+    }
+
     setFiles([]);
     setPrompt("");
-    fetchReports();
   };
 
   const formatDate = (dateStr: string) => {

@@ -16,8 +16,8 @@ const storage = new S3Storage({
   region: "cn-beijing",
 });
 
-// 最大允许发送给 LLM 的字符数（约 8 万字符 ≈ 2~3 万中文 token，为 system prompt 和输出预留空间）
-const MAX_EXCEL_TEXT_LENGTH = 50000; // 降低到5万字符(约1.5万token)，加速LLM响应
+// 最大允许发送给 LLM 的字符数（约 5 万字符 ≈ 1.5 万中文 token）
+const MAX_EXCEL_TEXT_LENGTH = 50000;
 
 function excelToText(buffer: Buffer, fileName: string): string {
   const workbook = XLSX.read(buffer, { type: "buffer" });
@@ -81,13 +81,12 @@ interface ChatMessage {
 
 /**
  * 调用 Kimi API 生成回复（流式调用，避免超时）
- * 使用 stream: true 模式，Kimi 会持续返回数据块，不会触发连接超时
  */
 async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
   const requestBody = {
     model: KIMI_MODEL,
     messages,
-    stream: true, // 流式调用，避免长时间等待超时
+    stream: true,
     // 不传 temperature，使用 Kimi API 默认值
   };
 
@@ -104,7 +103,7 @@ async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
       Authorization: `Bearer ${KIMI_API_KEY}`,
     },
     body: JSON.stringify(requestBody),
-    signal: AbortSignal.timeout(600000), // 10分钟总超时（流式模式下一般不会触发）
+    signal: AbortSignal.timeout(600000), // 10分钟总超时
   });
 
   console.log("[Kimi API] 响应状态:", response.status, response.statusText);
@@ -142,14 +141,13 @@ async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
     if (done) break;
 
     buffer += decoder.decode(value, { stream: true });
-    // SSE 格式：每行以 "data: " 开头，以 "\n\n" 分隔
     const lines = buffer.split("\n");
-    buffer = lines.pop() || ""; // 保留最后一个不完整的行
+    buffer = lines.pop() || "";
 
     for (const line of lines) {
       const trimmed = line.trim();
       if (!trimmed || !trimmed.startsWith("data: ")) continue;
-      const data = trimmed.slice(6); // 去掉 "data: " 前缀
+      const data = trimmed.slice(6);
       if (data === "[DONE]") continue;
 
       try {
@@ -157,7 +155,6 @@ async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
         const delta = parsed?.choices?.[0]?.delta?.content;
         if (delta) {
           fullContent += delta;
-          // 每收到5000字符打印一次进度
           if (fullContent.length % 5000 < delta.length) {
             console.log(`[Kimi API] 流式进度: 已接收${fullContent.length}字符`);
           }
@@ -183,17 +180,15 @@ async function callLLM(
   model: string,
   messages: ChatMessage[],
   temperature: number,
-  requestHeaders: Headers
 ): Promise<string> {
-  // Kimi 模型使用独立 API（temperature 内部固定为 0.6）
+  // Kimi 模型使用独立 API
   if (model === KIMI_MODEL) {
     return callKimiAPI(messages);
   }
 
   // 其他模型使用 coze-coding-dev-sdk
-  const customHeaders = HeaderUtils.extractForwardHeaders(requestHeaders);
   const config = new Config();
-  const llmClient = new LLMClient(config, customHeaders);
+  const llmClient = new LLMClient(config);
 
   const response = await llmClient.invoke(messages, {
     model,
@@ -203,6 +198,98 @@ async function callLLM(
   return response.content;
 }
 
+/**
+ * 后台生成报告的核心逻辑
+ * 不依赖 request 对象，可以在异步任务中独立运行
+ */
+async function generateReportInBackground(
+  reportId: string,
+  reportName: string,
+  excelBuffer: Buffer,
+  excelFileName: string,
+  prompt: string,
+  model: string
+) {
+  const client = getSupabaseClient();
+
+  try {
+    // 1. 解析 Excel
+    const excelText = excelToText(excelBuffer, excelFileName);
+    console.log(`[bg-report] Excel解析完成: ${excelFileName}, 数据长度=${excelText.length}字符`);
+
+    if (!excelText.trim()) {
+      await client.from("reports").update({ status: "failed" }).eq("id", reportId);
+      console.error(`[bg-report] Excel内容为空: ${excelFileName}`);
+      return;
+    }
+
+    // 2. 调用 LLM
+    const systemPrompt = `你是一位专业的二奢(二手奢侈品)行业C2P私域顾问聊天记录分析专家。你需要根据用户提供的聊天记录数据和用户的分析要求，生成一份专业的HTML格式分析报告。
+
+要求：
+1. 报告必须使用完整的HTML格式，包含内联CSS样式，确保美观大方
+2. 报告结构应包含：标题、概述、详细分析、结论与建议等部分
+3. 使用表格、列表等HTML元素使报告清晰易读
+4. 配色方案使用专业商务风格，主色调使用深蓝(#1e3a5f)和浅灰
+5. 数据引用要准确，分析要有洞察力
+6. 报告必须是纯HTML，不要包含<!DOCTYPE>、<html>、<head>、<body>等外层标签，只需要从<div>开始的内容`;
+
+    const truncated = excelText.includes("[数据已截断]");
+    const userMessage = `以下是从Excel文件"${excelFileName}"中提取的聊天记录数据${truncated ? "（因数据量过大已截断，请基于已有数据进行分析并在报告中注明数据截断情况）" : ""}：
+
+${excelText}
+
+---
+
+我的分析要求：
+${prompt}
+
+请根据以上聊天记录数据和分析要求，生成一份详细的HTML格式分析报告。`;
+
+    const messages: ChatMessage[] = [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userMessage },
+    ];
+
+    console.log(`[bg-report] 开始调用LLM: reportId=${reportId}, model=${model}`);
+    const reportHtml = await callLLM(model, messages, 0.3);
+    console.log(`[bg-report] LLM调用完成: reportId=${reportId}, 报告长度=${reportHtml.length}字符`);
+
+    // 3. 上传到 S3
+    const reportKey = await storage.uploadFile({
+      fileContent: Buffer.from(reportHtml, "utf-8"),
+      fileName: `reports/${reportName}.html`,
+      contentType: "text/html; charset=utf-8",
+    });
+
+    // 4. 更新数据库状态为 completed
+    const { error: updateError } = await client
+      .from("reports")
+      .update({
+        report_key: reportKey,
+        status: "completed",
+      })
+      .eq("id", reportId);
+
+    if (updateError) {
+      console.error(`[bg-report] 更新报告状态失败: ${updateError.message}`);
+    } else {
+      console.log(`[bg-report] 报告生成完成: ${reportName}`);
+    }
+  } catch (error) {
+    // 更新状态为 failed
+    await client.from("reports").update({ status: "failed" }).eq("id", reportId);
+
+    const message = error instanceof Error ? error.message : "生成报告失败";
+    const stack = error instanceof Error ? error.stack : "";
+    console.error(`[bg-report] 报告生成失败: ${reportName}, 错误: ${message}`, stack);
+  }
+}
+
+/**
+ * POST /api/generate-report
+ * 异步架构：立即返回 report_id，后台静默生成报告
+ */
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
@@ -221,21 +308,10 @@ export async function POST(request: NextRequest) {
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
-    // Parse Excel to text
-    const excelText = excelToText(buffer, file.name);
-    console.log(`[generate-report] Excel解析完成: ${file.name}, 数据长度=${excelText.length}字符, 预估token≈${Math.round(excelText.length / 2.5)}`);
-
-    if (!excelText.trim()) {
-      return NextResponse.json(
-        { error: "Excel文件内容为空" },
-        { status: 400 }
-      );
-    }
-
     // Generate report name
     const reportName = generateReportName(file.name);
 
-    // Insert a pending report record into DB
+    // Insert a generating report record into DB
     const client = getSupabaseClient();
     const { data: reportData, error: insertError } = await client
       .from("reports")
@@ -255,80 +331,29 @@ export async function POST(request: NextRequest) {
 
     const reportId = reportData.id;
 
-    try {
-      // Call LLM to generate analysis report
-      const systemPrompt = `你是一位专业的二奢(二手奢侈品)行业C2P私域顾问聊天记录分析专家。你需要根据用户提供的聊天记录数据和用户的分析要求，生成一份专业的HTML格式分析报告。
+    // 立即返回 report_id，后台异步生成报告
+    // 使用 Promise 启动后台任务，不 await
+    generateReportInBackground(
+      reportId,
+      reportName,
+      buffer,
+      file.name,
+      prompt.trim(),
+      model
+    ).catch((err) => {
+      console.error("[generate-report] 后台任务异常:", err);
+    });
 
-要求：
-1. 报告必须使用完整的HTML格式，包含内联CSS样式，确保美观大方
-2. 报告结构应包含：标题、概述、详细分析、结论与建议等部分
-3. 使用表格、列表等HTML元素使报告清晰易读
-4. 配色方案使用专业商务风格，主色调使用深蓝(#1e3a5f)和浅灰
-5. 数据引用要准确，分析要有洞察力
-6. 报告必须是纯HTML，不要包含<!DOCTYPE>、<html>、<head>、<body>等外层标签，只需要从<div>开始的内容`;
-
-      const truncated = excelText.includes("[数据已截断]");
-      const userMessage = `以下是从Excel文件"${file.name}"中提取的聊天记录数据${truncated ? "（因数据量过大已截断，请基于已有数据进行分析并在报告中注明数据截断情况）" : ""}：
-
-${excelText}
-
----
-
-我的分析要求：
-${prompt}
-
-请根据以上聊天记录数据和分析要求，生成一份详细的HTML格式分析报告。`;
-
-      const messages: ChatMessage[] = [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userMessage },
-      ];
-
-      const reportHtml = await callLLM(model, messages, 0.3, request.headers);
-
-      // Upload report HTML to S3
-      const reportKey = await storage.uploadFile({
-        fileContent: Buffer.from(reportHtml, "utf-8"),
-        fileName: `reports/${reportName}.html`,
-        contentType: "text/html; charset=utf-8",
-      });
-
-      // Update report record in DB
-      const { error: updateError } = await client
-        .from("reports")
-        .update({
-          report_key: reportKey,
-          status: "completed",
-        })
-        .eq("id", reportId);
-
-      if (updateError) {
-        throw new Error(`更新报告记录失败: ${updateError.message}`);
-      }
-
-      return NextResponse.json({
-        success: true,
-        report_id: reportId,
-        report_name: reportName,
-      });
-    } catch (llmError) {
-      // Update report status to failed
-      await client
-        .from("reports")
-        .update({ status: "failed" })
-        .eq("id", reportId);
-
-      const message =
-        llmError instanceof Error ? llmError.message : "生成报告失败";
-      const stack =
-        llmError instanceof Error ? llmError.stack : "";
-      console.error("[generate-report] LLM调用失败:", message, stack);
-      return NextResponse.json({ error: `${message}${stack ? `\n[堆栈] ${stack.split("\n").slice(0, 3).join(" | ")}` : ""}` }, { status: 500 });
-    }
+    // 立即返回，前端无需等待 LLM 完成
+    return NextResponse.json({
+      success: true,
+      report_id: reportId,
+      report_name: reportName,
+      status: "generating",
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : "处理请求失败";
-    const stack = err instanceof Error ? err.stack : "";
-    console.error("[generate-report] 请求处理失败:", message, stack);
-    return NextResponse.json({ error: `${message}${stack ? `\n[堆栈] ${stack.split("\n").slice(0, 3).join(" | ")}` : ""}` }, { status: 500 });
+    console.error("[generate-report] 请求处理失败:", message);
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
