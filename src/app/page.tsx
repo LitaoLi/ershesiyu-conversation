@@ -37,7 +37,7 @@ import {
 
 const MODEL_OPTIONS: { label: string; value: string }[] = [
   { label: "默认模型（豆包）", value: "doubao-seed-2-0-pro-260215" },
-  { label: "Kimi2.6", value: "kimi-k2-5-260127" },
+  { label: "Kimi2.6", value: "kimi-k2.6" },
   { label: "DeepSeekV4", value: "deepseek-v3-2-251201" },
   { label: "GLM5.1", value: "glm-5-0-260211" },
   { label: "GPT5.5", value: "qwen-3-5-plus-260215" },
