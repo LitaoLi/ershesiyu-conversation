@@ -17,7 +17,7 @@ const storage = new S3Storage({
 });
 
 // 最大允许发送给 LLM 的字符数（约 8 万字符 ≈ 2~3 万中文 token，为 system prompt 和输出预留空间）
-const MAX_EXCEL_TEXT_LENGTH = 80000;
+const MAX_EXCEL_TEXT_LENGTH = 50000; // 降低到5万字符(约1.5万token)，加速LLM响应
 
 function excelToText(buffer: Buffer, fileName: string): string {
   const workbook = XLSX.read(buffer, { type: "buffer" });
@@ -157,6 +157,10 @@ async function callKimiAPI(messages: ChatMessage[]): Promise<string> {
         const delta = parsed?.choices?.[0]?.delta?.content;
         if (delta) {
           fullContent += delta;
+          // 每收到5000字符打印一次进度
+          if (fullContent.length % 5000 < delta.length) {
+            console.log(`[Kimi API] 流式进度: 已接收${fullContent.length}字符`);
+          }
         }
       } catch {
         // 忽略无法解析的行
@@ -219,6 +223,7 @@ export async function POST(request: NextRequest) {
 
     // Parse Excel to text
     const excelText = excelToText(buffer, file.name);
+    console.log(`[generate-report] Excel解析完成: ${file.name}, 数据长度=${excelText.length}字符, 预估token≈${Math.round(excelText.length / 2.5)}`);
 
     if (!excelText.trim()) {
       return NextResponse.json(
